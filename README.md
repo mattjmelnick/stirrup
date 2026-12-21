@@ -2,7 +2,7 @@
 
 Stirrup is a Windows-first screenshot utility written in Rust. The initial goal is a fast keyboard-driven capture: press a global shortcut, drag a region on a dimmed desktop, and paste the result from the clipboard. Captures stay in memory and are never saved to a file by the capture workflow.
 
-**Status:** project skeleton. `cargo run` opens a small framework shell. The global shortcut, overlay, screen capture, and clipboard transfer are planned but not implemented yet.
+**Status:** project skeleton (12/20/26). `cargo run` opens a small framework shell. The global shortcut, overlay, screen capture, and clipboard transfer are planned but not implemented yet.
 
 ## Stack
 
