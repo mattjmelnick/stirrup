@@ -1,15 +1,19 @@
 # Global shortcut
 
+## Current behavior
+
+Stirrup registers F9 with `MOD_NOREPEAT` on a dedicated Windows message thread. Each press wakes the hidden egui app and shows a Hello window. Closing the window hides it; the Quit button unregisters the hotkey as the app exits. Registration failure is returned at startup.
+
 ## Goal
 
 Start region capture from anywhere on the Windows desktop without stealing focus until the selection overlay is ready.
 
 ## Plan
 
-- Register a user-configurable combination with the Windows `RegisterHotKey` API. Choose a default that avoids the Windows screenshot shortcuts; handle registration failure visibly because another app may own the combination.
-- Route `WM_HOTKEY` from a Windows message loop into application state. Ignore repeat activations while a capture is active.
-- Unregister on shutdown. Keep OS message handling inside `platform/windows.rs`; the feature module decides what activation means.
+- Make the combination configurable and display registration conflicts in the UI.
+- Route activation into the capture coordinator when the overlay is ready. Ignore repeat activations while capture is active.
+- Keep OS message handling inside `platform/windows.rs`; the feature module decides what activation means.
 
 ## Done when
 
-The shortcut opens capture reliably from another app, reports conflicts, and stops working after Stirrup exits.
+The shortcut opens capture reliably from another app, reports conflicts clearly, and stops working after Stirrup exits.
