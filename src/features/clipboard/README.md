@@ -1,5 +1,7 @@
 # Clipboard delivery
 
+**Status:** not implemented. Region selection currently discards its in-memory snapshot after printing the selected rectangle. This is the next feature to connect.
+
 ## Goal
 
 Make the selected image pasteable into common Windows apps without creating a screenshot file.

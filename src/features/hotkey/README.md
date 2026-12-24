@@ -2,7 +2,7 @@
 
 ## Current behavior
 
-Stirrup registers F9 with `MOD_NOREPEAT` on a dedicated Windows message thread. Each press wakes the hidden egui app and shows a Hello window. Closing the window hides it; the Quit button unregisters the hotkey as the app exits. Registration failure is returned at startup.
+Stirrup registers F9 with `MOD_NOREPEAT` on a dedicated Windows message thread. Each press wakes the hidden egui app and starts an in-memory primary-monitor capture. The overlay closes after a drag or Escape, and F9 can open it again. Ctrl+Q exits Stirrup from the overlay and unregisters the hotkey. Registration failure is returned at startup.
 
 ## Goal
 

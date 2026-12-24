@@ -2,9 +2,11 @@
 
 Stirrup is a Windows-first screenshot utility written in Rust. The initial goal is a fast keyboard-driven capture: press a global shortcut, drag a region on a dimmed desktop, and paste the result from the clipboard. Captures stay in memory and are never saved to a file by the capture workflow.
 
-**Status:** first hotkey step implemented (12/21/26). `cargo run` starts with its window hidden. Press F9 to show a Hello window; close that window to hide it, or use its Quit button to exit. The dimmed capture overlay, screen capture, and clipboard transfer are not implemented yet.
+**Status:** primary-monitor region selection is implemented (12/23/26). `cargo run` starts hidden. Press F9 to freeze and darken the primary monitor, drag a region, and release to close the overlay. Escape cancels; Ctrl+Q exits Stirrup. The selected rectangle is printed to stderr for this development milestone. Clipboard transfer is the next step, so no screenshot is saved or copied yet.
 
-**Status:** project skeleton (12/20/26). `cargo run` opens a small framework shell. The global shortcut, overlay, screen capture, and clipboard transfer are planned but not implemented yet.
+**Status**: first hotkey step implemented (12/21/26). cargo run starts with its window hidden. Press F9 to show a Hello window; close that window to hide it, or use its Quit button to exit. The dimmed capture overlay, screen capture, and clipboard transfer are not implemented yet.
+
+**Status**: project skeleton (12/20/26). cargo run opens a small framework shell. The global shortcut, overlay, screen capture, and clipboard transfer are planned but not implemented yet.
 
 ## Stack
 
@@ -12,14 +14,14 @@ Stirrup is a Windows-first screenshot utility written in Rust. The initial goal 
 - [`windows-sys`](https://docs.rs/windows-sys/latest/windows_sys/) supplies thin Win32 bindings for the global shortcut, pixel capture, and clipboard. It is a Windows-only dependency.
 - The `core` module owns physical-pixel geometry and RGBA image data without UI or operating-system types. A `DesktopPlatform` adapter contains OS-specific operations so another platform can be added later.
 
-The app should remain event-driven and request redraws only on input or state changes. Screen capture and clipboard format conversion should run away from the UI event loop when they could pause rendering. The overlay should appear only after the desktop pixels have been captured, so its tint and border do not enter the image.
+The app is event-driven and requests redraws on input or state changes. It captures pixels before showing the overlay, so the tint and border cannot enter the image. The current GDI capture runs once when F9 is pressed; move it to a worker only if measured capture time makes the UI feel slow. The captured image remains in memory and is discarded on release or cancellation.
 
 ## Layout
 
 ```text
 src/
   main.rs                 Native entry point
-  app.rs                  Hidden Hello window and hotkey event routing
+  app.rs                  Hidden app, selection overlay, and hotkey routing
   core/                   OS-independent geometry, pixels, selection state
   platform/               DesktopPlatform contract and Windows adapter
   features/
@@ -33,13 +35,15 @@ Each feature directory has its own README with scope and implementation notes.
 
 ## Intended capture sequence
 
-1. Register F9 with `RegisterHotKey` and receive `WM_HOTKEY`. Make the shortcut configurable later.
-2. Capture desktop pixels into `RgbaImage` before showing the overlay.
-3. Show a borderless, topmost overlay with a dark tint and crosshair cursor. Draw the selected rectangle at full brightness from the captured image.
-4. On mouse release, normalize and crop the rectangle in physical-pixel coordinates.
-5. Put the cropped pixels on the Windows clipboard as an image, close the overlay, and stay ready for the next shortcut. Escape cancels without changing the clipboard.
+1. Register F9 with `RegisterHotKey` and receive `WM_HOTKEY`.
+2. Capture the primary monitor into an in-memory `RgbaImage` before showing the overlay.
+3. Show a borderless, topmost fullscreen overlay. Draw the frozen snapshot dimmed, with the selected rectangle at full brightness and a crosshair cursor.
+4. On mouse release, normalize the drag in physical image pixels, print the rectangle, and hide the overlay. Escape cancels. The image is then discarded.
+5. Next: crop the untouched snapshot and put it on the Windows clipboard, replacing any previous clipboard content without creating a file.
 
-The first milestone can target the primary monitor. Multi-monitor coordinates and mixed DPI should be handled before claiming full desktop support.
+Current capture is limited to the primary monitor. Multi-monitor coordinates and mixed DPI need further work. The view is a frozen snapshot while selecting, which keeps the selection and captured pixels aligned.
+
+The hidden host window starts offscreen because `eframe` briefly displays its first rendered frame. F9 moves it to the primary monitor before fullscreen opens; completing or canceling a selection hides it before an empty frame can appear.
 
 ## Build
 
@@ -49,4 +53,4 @@ On Windows with a current Rust toolchain:
 cargo run
 ```
 
-If F9 is already registered by another app, startup returns a Windows error. See [capture](src/features/capture/README.md), [hotkey](src/features/hotkey/README.md), [clipboard](src/features/clipboard/README.md), and [viewer](src/features/viewer/README.md) for the work ahead.
+If F9 is already registered by another app, startup returns a Windows error. See [capture](src/features/capture/README.md), [hotkey](src/features/hotkey/README.md), [clipboard](src/features/clipboard/README.md), and [viewer](src/features/viewer/README.md) for details and remaining work.
