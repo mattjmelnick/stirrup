@@ -8,7 +8,6 @@ pub mod windows;
 
 #[derive(Debug)]
 pub enum PlatformError {
-    NotImplemented(&'static str),
     Windows(io::Error),
     InvalidImage,
 }
@@ -16,9 +15,8 @@ pub enum PlatformError {
 impl fmt::Display for PlatformError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotImplemented(feature) => write!(f, "{feature} is not implemented"),
-            Self::Windows(error) => write!(f, "Windows capture failed: {error}"),
-            Self::InvalidImage => write!(f, "Windows returned invalid image dimensions or pixels"),
+            Self::Windows(error) => write!(f, "Windows operation failed: {error}"),
+            Self::InvalidImage => write!(f, "Invalid image dimensions or pixels"),
         }
     }
 }

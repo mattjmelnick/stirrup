@@ -52,14 +52,20 @@ impl StirrupApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
             }
             Err(error) => {
-                self.state = CaptureState::Error(error.to_string());
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(560.0, 360.0)));
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
-                    100.0, 100.0,
-                )));
+                self.show_error(ctx, error.to_string());
             }
         }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    fn show_error(&mut self, ctx: &egui::Context, message: String) {
+        self.state = CaptureState::Error(message);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(560.0, 360.0)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+            100.0, 100.0,
+        )));
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
@@ -175,6 +181,7 @@ impl eframe::App for StirrupApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let mut done = false;
+        let mut selected_image = None;
         match &mut self.state {
             CaptureState::Idle => {}
             CaptureState::Selecting {
@@ -188,11 +195,12 @@ impl eframe::App for StirrupApp {
                     return;
                 }
                 if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    selection.cancel();
                     done = true;
                 } else {
                     egui::CentralPanel::no_frame().show(ui, |ui| {
                         if let Some(rect) = Self::paint_capture(ui, image, texture, selection) {
-                            eprintln!("Selected image rectangle: {rect:?}");
+                            selected_image = Some(image.crop(rect));
                             done = true;
                         }
                     });
@@ -214,7 +222,15 @@ impl eframe::App for StirrupApp {
             }
         }
         if done {
+            let copy_result = selected_image.map(|image| {
+                image
+                    .ok_or(crate::platform::PlatformError::InvalidImage)
+                    .and_then(|image| WindowsPlatform.copy_image(&image))
+            });
             self.hide_capture(&ctx, frame);
+            if let Some(Err(error)) = copy_result {
+                self.show_error(&ctx, error.to_string());
+            }
         }
     }
 }

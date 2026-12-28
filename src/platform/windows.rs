@@ -8,14 +8,20 @@ use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
 use eframe::egui;
+use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, HGDIOBJ, ReleaseDC, SRCCOPY,
     SelectObject,
 };
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
+use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows_sys::Win32::System::Ole::CF_DIB;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_F9,
+    GetActiveWindow, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_F9,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetSystemMetrics, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SM_CXSCREEN,
@@ -105,6 +111,89 @@ impl Drop for HotkeyService {
 }
 
 pub struct WindowsPlatform;
+
+/// A 32-bit bottom-up BI_RGB DIB. Windows clipboard readers expect the header
+/// followed immediately by BGRA rows; the alpha byte is unused for CF_DIB.
+fn encode_dib(image: &RgbaImage) -> Result<Vec<u8>, PlatformError> {
+    if !image.is_valid() || image.width == 0 || image.height == 0 {
+        return Err(PlatformError::InvalidImage);
+    }
+    let width = i32::try_from(image.width).map_err(|_| PlatformError::InvalidImage)?;
+    let height = i32::try_from(image.height).map_err(|_| PlatformError::InvalidImage)?;
+    let pixel_bytes = image.pixels.len();
+    let image_size = u32::try_from(pixel_bytes).map_err(|_| PlatformError::InvalidImage)?;
+    let capacity = 40usize
+        .checked_add(pixel_bytes)
+        .ok_or(PlatformError::InvalidImage)?;
+    let mut dib = Vec::with_capacity(capacity);
+    dib.extend_from_slice(&40u32.to_le_bytes()); // BITMAPINFOHEADER size
+    dib.extend_from_slice(&width.to_le_bytes());
+    dib.extend_from_slice(&height.to_le_bytes()); // positive: bottom-up
+    dib.extend_from_slice(&1u16.to_le_bytes()); // planes
+    dib.extend_from_slice(&32u16.to_le_bytes()); // bits per pixel
+    dib.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    dib.extend_from_slice(&image_size.to_le_bytes());
+    dib.extend_from_slice(&[0; 16]); // resolution and palette fields
+    let row_bytes = image.width as usize * 4;
+    for row in image.pixels.chunks_exact(row_bytes).rev() {
+        for rgba in row.chunks_exact(4) {
+            dib.extend_from_slice(&[rgba[2], rgba[1], rgba[0], 0]);
+        }
+    }
+    Ok(dib)
+}
+
+struct ClipboardGuard;
+
+impl Drop for ClipboardGuard {
+    fn drop(&mut self) {
+        unsafe { CloseClipboard() };
+    }
+}
+
+struct GlobalMemory(HGLOBAL);
+
+impl Drop for GlobalMemory {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { GlobalFree(self.0) };
+        }
+    }
+}
+
+fn publish_dib(dib: &[u8]) -> Result<(), PlatformError> {
+    let window = unsafe { GetActiveWindow() };
+    if window.is_null() {
+        return Err(
+            io::Error::other("Stirrup has no active window for clipboard ownership").into(),
+        );
+    }
+    let mut memory = GlobalMemory(unsafe { GlobalAlloc(GMEM_MOVEABLE, dib.len()) });
+    if memory.0.is_null() {
+        return Err(io::Error::last_os_error().into());
+    }
+    let destination = unsafe { GlobalLock(memory.0) };
+    if destination.is_null() {
+        return Err(io::Error::last_os_error().into());
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(dib.as_ptr(), destination.cast::<u8>(), dib.len());
+        GlobalUnlock(memory.0);
+    }
+    if unsafe { OpenClipboard(window) } == 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    let _clipboard = ClipboardGuard;
+    if unsafe { EmptyClipboard() } == 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    if unsafe { SetClipboardData(CF_DIB as u32, memory.0) }.is_null() {
+        return Err(io::Error::last_os_error().into());
+    }
+    // SetClipboardData transfers ownership of HGLOBAL to Windows.
+    memory.0 = null_mut();
+    Ok(())
+}
 
 /// Releases all GDI objects, including on an early error path.
 struct CaptureResources {
@@ -216,8 +305,8 @@ impl DesktopPlatform for WindowsPlatform {
         capture_primary_monitor()
     }
 
-    fn copy_image(&self, _image: &RgbaImage) -> Result<(), PlatformError> {
-        Err(PlatformError::NotImplemented("CF_DIBV5 clipboard transfer"))
+    fn copy_image(&self, image: &RgbaImage) -> Result<(), PlatformError> {
+        publish_dib(&encode_dib(image)?)
     }
 }
 
@@ -230,5 +319,31 @@ mod tests {
         let image = WindowsPlatform.capture_desktop().unwrap();
         assert!(image.width > 0 && image.height > 0);
         assert!(image.is_valid());
+    }
+
+    #[test]
+    fn encodes_bottom_up_dib_with_correct_channel_order() {
+        let image = RgbaImage {
+            width: 1,
+            height: 2,
+            pixels: vec![10, 20, 30, 255, 40, 50, 60, 255],
+        };
+        let dib = encode_dib(&image).unwrap();
+        assert_eq!(dib.len(), 48);
+        assert_eq!(i32::from_le_bytes(dib[4..8].try_into().unwrap()), 1);
+        assert_eq!(i32::from_le_bytes(dib[8..12].try_into().unwrap()), 2);
+        assert_eq!(&dib[40..], &[60, 50, 40, 0, 30, 20, 10, 0]);
+    }
+
+    #[test]
+    fn rejects_invalid_dib_source() {
+        assert!(
+            encode_dib(&RgbaImage {
+                width: 1,
+                height: 1,
+                pixels: vec![]
+            })
+            .is_err()
+        );
     }
 }
