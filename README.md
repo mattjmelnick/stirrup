@@ -2,6 +2,8 @@
 
 Stirrup is a Windows-first screenshot utility written in Rust. The initial goal is a fast keyboard-driven capture: press a global shortcut, drag a region on a dimmed desktop, and paste the result from the clipboard. Captures stay in memory and are never saved to a file by the capture workflow.
 
+**Status:** the portable release build uses the Windows GUI subsystem (12/27/26). Double-clicking its `.exe` starts Stirrup without a console window. Startup errors appear in a dialog.
+
 **Status:** Windows primary-monitor screenshot proof of concept is complete (12/27/26). Press F9, drag a nonempty region, release, then paste the image with Ctrl+V. Each successful capture replaces the clipboard image. Escape cancels without changing the clipboard. No screenshot or temporary image file is written by Stirrup.
 
 **Status:** primary-monitor region selection is implemented (12/23/26). `cargo run` starts hidden. Press F9 to freeze and darken the primary monitor, drag a region, and release to close the overlay. Escape cancels; Ctrl+Q exits Stirrup. The selected rectangle is printed to stderr for this development milestone. Clipboard transfer is the next step, so no screenshot is saved or copied yet.
@@ -54,5 +56,13 @@ On Windows with a current Rust toolchain:
 ```powershell
 cargo run
 ```
+
+For a distributable x64 executable, build from a Visual Studio Developer PowerShell:
+
+```powershell
+cargo build --release
+```
+
+The executable is `target\release\stirrup.exe` with the default Cargo target directory. Release builds use the Windows GUI subsystem, so launching the `.exe` directly does not open a console window. Debug builds keep console output for development. The destination computer does not need Rust, but may need the [x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
 
 If F9 is already registered by another app, startup returns a Windows error. See [capture](src/features/capture/README.md), [hotkey](src/features/hotkey/README.md), [clipboard](src/features/clipboard/README.md), and [viewer](src/features/viewer/README.md) for details and remaining work.

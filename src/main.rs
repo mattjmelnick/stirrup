@@ -6,7 +6,37 @@ mod features;
 mod platform;
 
 #[cfg(windows)]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() {
+    if let Err(error) = run() {
+        #[cfg(debug_assertions)]
+        eprintln!("Stirrup failed to start: {error}");
+        #[cfg(not(debug_assertions))]
+        show_startup_error(&error.to_string());
+        std::process::exit(1);
+    }
+}
+
+#[cfg(all(windows, not(debug_assertions)))]
+fn show_startup_error(error: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+
+    let message: Vec<u16> = format!("Stirrup failed to start:\n{error}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let title: Vec<u16> = "Stirrup".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(windows)]
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = eframe::egui::Context::default();
     let hotkey = platform::windows::HotkeyService::start(ctx.clone())?;
 
