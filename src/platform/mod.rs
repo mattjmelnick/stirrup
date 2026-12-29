@@ -1,5 +1,6 @@
 //! Platform boundary. Future OS adapters implement this contract.
 
+use crate::core::geometry::Rect;
 use crate::core::image::RgbaImage;
 use std::{error::Error, fmt, io};
 
@@ -29,9 +30,15 @@ impl From<io::Error> for PlatformError {
     }
 }
 
+/// The captured virtual desktop and its physical screen-space bounds.
+pub struct DesktopCapture {
+    pub bounds: Rect,
+    pub image: RgbaImage,
+}
+
 pub trait DesktopPlatform {
     /// Captures desktop pixels before any overlay becomes visible.
-    fn capture_desktop(&self) -> Result<RgbaImage, PlatformError>;
+    fn capture_desktop(&self) -> Result<DesktopCapture, PlatformError>;
     /// Publishes an image to the system clipboard without creating a file.
     fn copy_image(&self, image: &RgbaImage) -> Result<(), PlatformError>;
 }

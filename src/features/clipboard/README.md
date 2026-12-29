@@ -1,6 +1,6 @@
 # Clipboard delivery
 
-**Status:** implemented for the Windows primary-monitor proof of concept (12/27/26). Releasing a nonempty drag crops the untouched in-memory snapshot and publishes a `CF_DIB` bitmap to the clipboard. Each successful capture replaces the prior clipboard contents. Escape, an empty drag, and Quit leave the clipboard alone.
+**Status:** implemented for the Windows proof of concept (12/27/26), including selections across monitors in version 0.2.0. Releasing a nonempty drag crops the untouched in-memory snapshot and publishes a `CF_DIB` bitmap to the clipboard. Each successful capture replaces the prior clipboard contents. Escape, an empty drag, and Quit leave the clipboard alone.
 
 ## Goal
 

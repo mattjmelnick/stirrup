@@ -1,4 +1,4 @@
-//! Coordinate mapping for the in-memory primary-monitor selection overlay.
+//! Coordinate mapping for the in-memory virtual-desktop selection overlay.
 
 use crate::core::geometry::{Point, Rect};
 

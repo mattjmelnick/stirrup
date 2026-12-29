@@ -11,10 +11,15 @@ enum CaptureState {
     Idle,
     Selecting {
         image: RgbaImage,
-        texture: Option<egui::TextureHandle>,
+        tiles: Option<Vec<CaptureTile>>,
         selection: Selection,
     },
     Error(String),
+}
+
+struct CaptureTile {
+    image_rect: Rect,
+    texture: egui::TextureHandle,
 }
 
 /// Stays hidden until F9 starts a capture.
@@ -35,22 +40,21 @@ impl StirrupApp {
         }
     }
 
-    fn start_capture(&mut self, ctx: &egui::Context) {
+    fn start_capture(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         if matches!(self.state, CaptureState::Selecting { .. }) {
             return;
         }
         match WindowsPlatform.capture_desktop() {
-            Ok(image) => {
-                self.state = CaptureState::Selecting {
-                    image,
-                    texture: None,
-                    selection: Selection::default(),
-                };
-                // The hidden startup window is parked offscreen. Move it to
-                // the primary monitor before fullscreen chooses a monitor.
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(0.0, 0.0)));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
-            }
+            Ok(capture) => match WindowsPlatform.position_overlay(frame, capture.bounds) {
+                Ok(()) => {
+                    self.state = CaptureState::Selecting {
+                        image: capture.image,
+                        tiles: None,
+                        selection: Selection::default(),
+                    };
+                }
+                Err(error) => self.show_error(ctx, error.to_string()),
+            },
             Err(error) => {
                 self.show_error(ctx, error.to_string());
             }
@@ -76,28 +80,44 @@ impl StirrupApp {
             window.set_visible(false);
         }
         self.state = CaptureState::Idle;
-        // Keep the hidden window fullscreen. Restoring its tiny startup size
-        // while visible caused a blank box to flash after selection.
+        // Keep its last size while hidden, so no empty frame flashes after selection.
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 
     fn paint_capture(
         ui: &mut egui::Ui,
         image: &RgbaImage,
-        texture: &mut Option<egui::TextureHandle>,
+        tiles: &mut Option<Vec<CaptureTile>>,
         selection: &mut Selection,
     ) -> Option<Rect> {
         let ctx = ui.ctx().clone();
-        let texture = texture.get_or_insert_with(|| {
-            let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                [image.width as usize, image.height as usize],
-                &image.pixels,
-            );
-            ctx.load_texture(
-                "desktop snapshot",
-                color_image,
-                egui::TextureOptions::LINEAR,
-            )
+        let tiles = tiles.get_or_insert_with(|| {
+            let side = ctx.input(|input| input.max_texture_side.min(4096).max(1));
+            let mut tiles = Vec::new();
+            for top in (0..image.height as usize).step_by(side) {
+                for left in (0..image.width as usize).step_by(side) {
+                    let rect = Rect {
+                        left: left as i32,
+                        top: top as i32,
+                        right: (left + side).min(image.width as usize) as i32,
+                        bottom: (top + side).min(image.height as usize) as i32,
+                    };
+                    let part = image.crop(rect).expect("tile is inside desktop image");
+                    let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                        [part.width as usize, part.height as usize],
+                        &part.pixels,
+                    );
+                    tiles.push(CaptureTile {
+                        image_rect: rect,
+                        texture: ctx.load_texture(
+                            "desktop tile",
+                            color_image,
+                            egui::TextureOptions::LINEAR,
+                        ),
+                    });
+                }
+            }
+            tiles
         });
 
         let view = ui.max_rect();
@@ -128,15 +148,17 @@ impl StirrupApp {
 
         ui.set_cursor_icon(egui::CursorIcon::Crosshair);
         let painter = ui.painter();
-        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-        painter.image(texture.id(), view, uv, egui::Color32::from_gray(105));
+        Self::paint_tiles(painter, tiles, &mapping, egui::Color32::from_gray(105));
         if let Some(preview) = selection.preview().filter(|rect| !rect.is_empty()) {
             let (left, top, right, bottom) = mapping.to_view(preview);
             let selected =
                 egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
-            painter
-                .with_clip_rect(selected)
-                .image(texture.id(), view, uv, egui::Color32::WHITE);
+            Self::paint_tiles(
+                &painter.with_clip_rect(selected),
+                tiles,
+                &mapping,
+                egui::Color32::WHITE,
+            );
             painter.rect_stroke(
                 selected,
                 0.0,
@@ -154,6 +176,20 @@ impl StirrupApp {
 
         if released { selection.finish() } else { None }
     }
+
+    fn paint_tiles(
+        painter: &egui::Painter,
+        tiles: &[CaptureTile],
+        mapping: &ViewMapping,
+        tint: egui::Color32,
+    ) {
+        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        for tile in tiles {
+            let (left, top, right, bottom) = mapping.to_view(tile.image_rect);
+            let view = egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
+            painter.image(tile.texture.id(), view, uv, tint);
+        }
+    }
 }
 
 impl eframe::App for StirrupApp {
@@ -170,7 +206,7 @@ impl eframe::App for StirrupApp {
         }
         // `logic` also runs after a repaint request while the root window is hidden.
         if self.hotkey.take_activation() {
-            self.start_capture(ctx);
+            self.start_capture(ctx, frame);
         }
         if !self.quitting && ctx.input(|input| input.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -186,7 +222,7 @@ impl eframe::App for StirrupApp {
             CaptureState::Idle => {}
             CaptureState::Selecting {
                 image,
-                texture,
+                tiles,
                 selection,
             } => {
                 if ctx.input(|input| input.modifiers.ctrl && input.key_pressed(egui::Key::Q)) {
@@ -199,7 +235,7 @@ impl eframe::App for StirrupApp {
                     done = true;
                 } else {
                     egui::CentralPanel::no_frame().show(ui, |ui| {
-                        if let Some(rect) = Self::paint_capture(ui, image, texture, selection) {
+                        if let Some(rect) = Self::paint_capture(ui, image, tiles, selection) {
                             selected_image = Some(image.crop(rect));
                             done = true;
                         }

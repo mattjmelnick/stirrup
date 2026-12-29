@@ -1679,9 +1679,10 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stirrup"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
+ "raw-window-handle",
  "windows-sys 0.101.0",
 ]
 

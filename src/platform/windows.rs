@@ -8,6 +8,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
 use eframe::egui;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
@@ -24,11 +25,13 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetActiveWindow, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_F9,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetMessageW, GetSystemMetrics, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SM_CXSCREEN,
-    SM_CYSCREEN, WM_HOTKEY, WM_QUIT,
+    GetMessageW, GetSystemMetrics, HWND_TOPMOST, MSG, PM_NOREMOVE, PeekMessageW,
+    PostThreadMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SetWindowPos, WM_HOTKEY, WM_QUIT,
 };
 
-use super::{DesktopPlatform, PlatformError};
+use super::{DesktopCapture, DesktopPlatform, PlatformError};
+use crate::core::geometry::Rect;
 use crate::core::image::RgbaImage;
 
 const HOTKEY_ID: i32 = 1;
@@ -111,6 +114,47 @@ impl Drop for HotkeyService {
 }
 
 pub struct WindowsPlatform;
+
+impl WindowsPlatform {
+    /// Position the hidden borderless window over the entire virtual desktop.
+    /// Win32 coordinates are physical pixels, including negative monitor origins.
+    pub fn position_overlay(
+        &self,
+        frame: &eframe::Frame,
+        bounds: Rect,
+    ) -> Result<(), PlatformError> {
+        let window = frame
+            .winit_window()
+            .ok_or_else(|| io::Error::other("Stirrup window is unavailable"))?;
+        let handle = window
+            .window_handle()
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return Err(io::Error::other("Stirrup requires a Win32 window").into());
+        };
+        let hwnd = handle.hwnd.get() as *mut std::ffi::c_void;
+        let width = bounds.right - bounds.left;
+        let height = bounds.bottom - bounds.top;
+        if width <= 0 || height <= 0 {
+            return Err(PlatformError::InvalidImage);
+        }
+        if unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                bounds.left,
+                bounds.top,
+                width,
+                height,
+                SWP_NOACTIVATE,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+}
 
 /// A 32-bit bottom-up BI_RGB DIB. Windows clipboard readers expect the header
 /// followed immediately by BGRA rows; the alpha byte is unused for CF_DIB.
@@ -222,12 +266,22 @@ impl Drop for CaptureResources {
     }
 }
 
-fn capture_primary_monitor() -> Result<RgbaImage, PlatformError> {
-    let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+fn capture_virtual_desktop() -> Result<DesktopCapture, PlatformError> {
+    let left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let top = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    let width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+    let height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
     if width <= 0 || height <= 0 {
         return Err(PlatformError::InvalidImage);
     }
+    let right = left.checked_add(width).ok_or(PlatformError::InvalidImage)?;
+    let bottom = top.checked_add(height).ok_or(PlatformError::InvalidImage)?;
+    let bounds = Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
     let byte_count = (width as usize)
         .checked_mul(height as usize)
         .and_then(|pixels| pixels.checked_mul(4))
@@ -287,8 +341,8 @@ fn capture_primary_monitor() -> Result<RgbaImage, PlatformError> {
             width,
             height,
             resources.screen,
-            0,
-            0,
+            left,
+            top,
             SRCCOPY | CAPTUREBLT,
         )
     } == 0
@@ -297,12 +351,14 @@ fn capture_primary_monitor() -> Result<RgbaImage, PlatformError> {
     }
 
     let bgra = unsafe { std::slice::from_raw_parts(bits as *const u8, byte_count) };
-    RgbaImage::from_bgra(width as u32, height as u32, bgra).ok_or(PlatformError::InvalidImage)
+    let image = RgbaImage::from_bgra(width as u32, height as u32, bgra)
+        .ok_or(PlatformError::InvalidImage)?;
+    Ok(DesktopCapture { bounds, image })
 }
 
 impl DesktopPlatform for WindowsPlatform {
-    fn capture_desktop(&self) -> Result<RgbaImage, PlatformError> {
-        capture_primary_monitor()
+    fn capture_desktop(&self) -> Result<DesktopCapture, PlatformError> {
+        capture_virtual_desktop()
     }
 
     fn copy_image(&self, image: &RgbaImage) -> Result<(), PlatformError> {
@@ -315,10 +371,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn captures_primary_monitor_into_valid_memory_image() {
-        let image = WindowsPlatform.capture_desktop().unwrap();
-        assert!(image.width > 0 && image.height > 0);
-        assert!(image.is_valid());
+    fn captures_virtual_desktop_into_valid_memory_image() {
+        let capture = WindowsPlatform.capture_desktop().unwrap();
+        assert!(capture.image.width > 0 && capture.image.height > 0);
+        assert_eq!(
+            capture.bounds.right - capture.bounds.left,
+            capture.image.width as i32
+        );
+        assert_eq!(
+            capture.bounds.bottom - capture.bounds.top,
+            capture.image.height as i32
+        );
+        assert!(capture.image.is_valid());
     }
 
     #[test]

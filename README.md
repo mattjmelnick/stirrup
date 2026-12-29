@@ -2,6 +2,8 @@
 
 Stirrup is a Windows-first screenshot utility written in Rust. The initial goal is a fast keyboard-driven capture: press a global shortcut, drag a region on a dimmed desktop, and paste the result from the clipboard. Captures stay in memory and are never saved to a file by the capture workflow.
 
+**Status:** multi-monitor region capture is implemented in version 0.2.0 (12/28/26). F9 now freezes the full Windows virtual desktop, including monitors with negative coordinates. A drag can cross monitor boundaries and copies the selected pixels to the clipboard.
+
 **Status:** the portable release build uses the Windows GUI subsystem (12/27/26). Double-clicking its `.exe` starts Stirrup without a console window. Startup errors appear in a dialog.
 
 **Status:** Windows primary-monitor screenshot proof of concept is complete (12/27/26). Press F9, drag a nonempty region, release, then paste the image with Ctrl+V. Each successful capture replaces the clipboard image. Escape cancels without changing the clipboard. No screenshot or temporary image file is written by Stirrup.
@@ -18,7 +20,7 @@ Stirrup is a Windows-first screenshot utility written in Rust. The initial goal 
 - [`windows-sys`](https://docs.rs/windows-sys/latest/windows_sys/) supplies thin Win32 bindings for the global shortcut, pixel capture, and clipboard. It is a Windows-only dependency.
 - The `core` module owns physical-pixel geometry and RGBA image data without UI or operating-system types. A `DesktopPlatform` adapter contains OS-specific operations so another platform can be added later.
 
-The app is event-driven and requests redraws on input or state changes. It captures pixels before showing the overlay, so the tint and border cannot enter the image. The current GDI capture runs once when F9 is pressed; move it to a worker only if measured capture time makes the UI feel slow. The captured image remains in memory until release or cancellation; a completed selection is cropped and copied to the clipboard before it is discarded.
+The app is event-driven and requests redraws on input or state changes. It captures pixels before showing the overlay, so the tint and border cannot enter the image. The current GDI capture runs once when F9 is pressed; move it to a worker only if measured capture time makes the UI feel slow. The captured image remains in memory until release or cancellation; a completed selection is cropped and copied to the clipboard before it is discarded. The overlay uses tiled textures so a wide virtual desktop does not exceed the GPU's texture size limit.
 
 ## Layout
 
@@ -40,14 +42,14 @@ Each feature directory has its own README with scope and implementation notes.
 ## Intended capture sequence
 
 1. Register F9 with `RegisterHotKey` and receive `WM_HOTKEY`.
-2. Capture the primary monitor into an in-memory `RgbaImage` before showing the overlay.
-3. Show a borderless, topmost fullscreen overlay. Draw the frozen snapshot dimmed, with the selected rectangle at full brightness and a crosshair cursor.
+2. Capture the full Windows virtual desktop into an in-memory `RgbaImage` before showing the overlay.
+3. Position a borderless, topmost overlay over the virtual desktop. Draw the frozen snapshot dimmed, with the selected rectangle at full brightness and a crosshair cursor.
 4. On mouse release, normalize the drag in physical image pixels, crop the untouched snapshot, and publish a `CF_DIB` bitmap to the Windows clipboard. Hide the overlay after transfer. Escape cancels without changing the clipboard.
 5. Press F9 again to replace the clipboard image with another selection. Paste into an image-aware app with Ctrl+V; Stirrup creates no screenshot file.
 
-Current capture is limited to the primary monitor. Multi-monitor coordinates and mixed DPI need further work. The view is a frozen snapshot while selecting, which keeps the selection and captured pixels aligned.
+The view is a frozen snapshot while selecting, which keeps the selection and captured pixels aligned across monitors. The virtual desktop's bounding rectangle can include empty space between monitors; that space is included if the selected region crosses it.
 
-The hidden host window starts offscreen because `eframe` briefly displays its first rendered frame. F9 moves it to the primary monitor before fullscreen opens; completing or canceling a selection hides it before an empty frame can appear.
+The hidden host window starts offscreen because `eframe` briefly displays its first rendered frame. F9 moves and sizes it to the virtual desktop before showing the overlay; completing or canceling a selection hides it before an empty frame can appear.
 
 ## Build
 
